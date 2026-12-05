@@ -402,8 +402,15 @@ function initPlaylistSidebarListeners() {
 
   // Mousedown sur toute la playlist = prepare le drag
   container.addEventListener('mousedown', (e) => {
+    // Bouton gauche uniquement : sinon le mousedown du clic droit armait un drag
+    // qui démarrait dès le moindre mouvement, menu contextuel ouvert.
+    if (e.button !== 0) return
+
     const item = e.target.closest('.playlist-item')
     if (!item) return
+
+    // Coupe la sélection de texte / le drag natif WKWebView dès le mousedown
+    e.preventDefault()
 
     playlistDragState.isPotentialDrag = true
     playlistDragState.draggedItem = item

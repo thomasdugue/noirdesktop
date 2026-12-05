@@ -122,6 +122,8 @@ await transitionView(async () => { await displayHomeView() })  // async ; render
 19. Bouton shuffle : l'icône `⤮` ne change jamais, le statut va dans `.shuffle-badge` ; tout passe par `cycleShuffleMode()`, jamais `shuffleBtn.textContent`.
 20. `#playlist-submenu` est un enfant direct de `<body>`, **jamais** de `.context-menu` (overflow:hidden + backdrop-filter = sous-menu décalé puis découpé) ; `closeContextMenu()` le ferme explicitement.
 21. Un seul sélecteur de playlist (`renderPlaylistChooser`) pour tous les points d'entrée ; ajout d'un album/artiste via `addTracksToPlaylist()` (un lot, un reload, une notification).
+22. Garde globale `contextmenu` dans `renderer.js` (preventDefault partout sauf champs éditables) — sinon le menu natif WKWebView « Reload / Inspect Element » s'ouvre.
+23. Drag : `armDrag()` sort si `e.button !== 0` et appelle `e.preventDefault()` ; `-webkit-user-drag: none` sur les items ET leurs enfants. `.drag-ghost` est stylé en CSS et ne fixe pas `transform` (piloté en JS).
 
 ## Règles de travail
 
@@ -142,5 +144,4 @@ await transitionView(async () => { await displayHomeView() })  // async ; render
 ## Bugs connus
 
 - **gapless_transition en contexte library** : si `ui.tracksViewOrder` est vide (vue tracks jamais rendue), la transition laisse `currentTrackIndex` inchangé. Cas marginal.
-- **Drag ESC sur homepage** : annuler un drag avec Escape peut laisser le ghost visible si `customDragState.isDragging` n'est pas encore `true`.
 - **Sidebar playlist thumbnail au 1er démarrage (sans cache)** : `loadPlaylistThumbs` passe par `get_cover` → légère latence.

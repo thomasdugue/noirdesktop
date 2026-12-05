@@ -170,6 +170,17 @@ function dismissSplash() {
 // === WINDOW DRAG ===
 // Le drag est géré nativement par Tauri 2 via data-tauri-drag-region sur le titlebar HTML
 
+// === MENU CONTEXTUEL NATIF DE LA WEBVIEW ===
+// Sans cette garde, un clic droit hors d'un élément géré ouvre le menu WKWebView
+// (« Reload » / « Inspect Element ») — inacceptable dans une app distribuée.
+// Les menus de l'app appellent déjà preventDefault() de leur côté ; ici on couvre
+// tout le reste (zones vides, sidebar, player, en-têtes).
+// Seuls les champs éditables gardent le menu système (couper / copier / coller).
+document.addEventListener('contextmenu', (e) => {
+  if (e.target?.closest?.('input, textarea, [contenteditable="true"]')) return
+  e.preventDefault()
+})
+
 // === ENREGISTREMENT MÉDIATEUR ===
 // Les modules s'auto-enregistrent dans leurs init(), mais certaines fonctions
 // sont enregistrées ici pour garantir la complétude du médiateur.

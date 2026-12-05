@@ -7215,9 +7215,117 @@ body:not(.player-visible) .track-info-panel {
 /* === DRAG & DROP TRACKS === */
 .tracks-list-item.dragging-track,
 .album-track-item.dragging-track,
+.playlist-track-item.dragging-track,
+.album-card.dragging-track,
+.artist-card.dragging-track,
+.carousel-item.dragging-track {
+  opacity: 0.4;
+  transform: scale(0.98);
+  transition: opacity var(--transition-fast), transform var(--transition-fast);
+}
+
+.tracks-list-item.dragging-track,
+.album-track-item.dragging-track,
 .playlist-track-item.dragging-track {
-  opacity: 0.5;
   background: var(--color-bg-surface);
+}
+
+/* WKWebView démarre sa propre sélection de texte / son drag natif d'image sur les
+   lignes et les cartes. user-select:none sur <body> ne suffit pas : il faut couper
+   explicitement le drag natif sur les items et leurs enfants. */
+.tracks-list-item, .album-track-item, .playlist-track-item,
+.album-card, .artist-card, .carousel-item, .recent-track-item, .player-left,
+.tracks-list-item *, .album-track-item *, .playlist-track-item *,
+.album-card *, .artist-card *, .carousel-item *, .recent-track-item *, .player-left * {
+  -webkit-user-drag: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* === GHOST DE DRAG (carte soulevée qui suit le curseur) === */
+.drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 11500; /* au-dessus des modales (11000) */
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 280px;
+  padding: 8px 14px 8px 8px;
+
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+
+  opacity: 0;
+  visibility: hidden;
+  /* L'échelle/rotation vivent dans l'animation : `transform` est piloté en JS
+     (translate3d du suivi curseur) et serait écrasé ici. */
+  transition: opacity 120ms var(--ease-smooth), visibility 0s linear 120ms;
+}
+
+.drag-ghost.visible {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 120ms var(--ease-smooth), visibility 0s;
+  animation: dragGhostIn 180ms var(--ease-spring);
+}
+
+@keyframes dragGhostIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.drag-ghost-thumb {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+  background-size: cover;
+  background-position: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-faint);
+  overflow: hidden;
+}
+
+.drag-ghost-thumb.has-cover {
+  color: transparent;
+}
+
+.drag-ghost-thumb svg {
+  width: 18px;
+  height: 18px;
+}
+
+.drag-ghost-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drag-ghost-title {
+  font-size: 13px;
+  color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drag-ghost-subtitle {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* === DRAG & DROP PLAYLISTS SIDEBAR === */
@@ -7230,6 +7338,36 @@ body:not(.player-visible) .track-info-panel {
 .playlist-item.drag-over {
   background: #fff !important;
   color: #000 !important;
+  transform: scale(1.02);
+  transition: transform 140ms var(--ease-spring), background var(--transition-fast);
+}
+
+/* Zone vide de la sidebar = « déposer ici pour créer une playlist » */
+.playlists-list.drag-over-empty {
+  position: relative;
+}
+
+.playlists-list.drag-over-empty::after {
+  content: 'Drop to create a playlist';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  padding: 14px 10px;
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  border-radius: var(--radius-md);
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  pointer-events: none;
+  animation: dropZoneIn 160ms var(--ease-out-expo);
+}
+
+@keyframes dropZoneIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
 .playlist-item.drag-over .playlist-item-name {
