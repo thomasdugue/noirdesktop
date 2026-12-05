@@ -254,17 +254,6 @@
       <span>Add to playlist</span>
       <svg class="submenu-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
     </button>
-    <!-- Sous-menu des playlists (généré dynamiquement) -->
-    <div id="playlist-submenu" class="context-submenu hidden">
-      <div id="playlist-submenu-list"></div>
-      <div class="context-menu-separator"></div>
-      <button class="context-menu-item" data-action="create-new-playlist">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>
-        </svg>
-        <span>New playlist...</span>
-      </button>
-    </div>
     <div class="context-menu-separator"></div>
     <button class="context-menu-item" data-action="go-to-album">
       <svg viewBox="0 0 24 24" fill="currentColor">
@@ -297,6 +286,15 @@
       </svg>
       <span>Remove from library</span>
     </button>
+  </div>
+
+  <!-- Sous-menu des playlists (généré dynamiquement).
+       IMPORTANT : doit rester un enfant direct de <body>, JAMAIS dans #context-menu.
+       .context-menu a backdrop-filter + transform (containing block pour position:fixed)
+       ET overflow:hidden → un sous-menu imbriqué est décalé puis découpé = invisible. -->
+  <div id="playlist-submenu" class="context-submenu hidden">
+    <!-- Contenu (playlists + « New playlist... ») généré par renderPlaylistChooser() -->
+    <div id="playlist-submenu-list"></div>
   </div>
 
   <!-- Panel File d'attente (Queue) -->

@@ -2217,6 +2217,11 @@ export async function displayHomeView() {
       const albumKey = carouselItem.dataset.albumKey
       if (albumKey && library.albums[albumKey]) {
         app.prepareAlbumDrag(e, albumKey, carouselItem)
+        return
+      }
+      const artistName = carouselItem.dataset.artistName
+      if (artistName && library.artists[artistName]) {
+        app.prepareArtistDrag(e, artistName, carouselItem)
       }
       return
     }
@@ -2786,6 +2791,12 @@ export function displayArtistsGrid() {
   gridContainer.addEventListener('contextmenu', (e) => {
     const card = e.target.closest('.artist-card')
     if (card?.dataset.artistKey) app.showArtistContextMenu(e, card.dataset.artistKey)
+  })
+
+  // Drag d'un artiste vers une playlist de la sidebar
+  gridContainer.addEventListener('mousedown', (e) => {
+    const card = e.target.closest('.artist-card')
+    if (card?.dataset.artistKey) app.prepareArtistDrag(e, card.dataset.artistKey, card)
   })
 
   dom.albumsGridDiv.appendChild(gridContainer)

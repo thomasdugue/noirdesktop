@@ -3,7 +3,7 @@
 
 import { library, playback } from './state.js'
 import { app } from './app.js'
-import { showToast } from './utils.js'
+// showToast retiré : les notifications du drop sont gérées par playlists.js (un seul toast par lot)
 
 const DRAG_THRESHOLD = 5 // pixels minimum avant de démarrer le drag
 
@@ -12,6 +12,7 @@ const customDragState = {
   isDragging: false,
   track: null,
   albumKey: null,
+  artistKey: null,
   trackElement: null,
   ghostElement: null,
   startX: 0,
@@ -57,6 +58,10 @@ export function initCustomDragSystem() {
         if (customDragState.albumKey && library.albums[customDragState.albumKey]) {
           const album = library.albums[customDragState.albumKey]
           customDragState.ghostElement.textContent = '\uD83D\uDCBF ' + album.album + ' (' + album.tracks.length + ' tracks)'
+        } else if (customDragState.artistKey && library.artists[customDragState.artistKey]) {
+          const artist = library.artists[customDragState.artistKey]
+          const name = artist.name || customDragState.artistKey
+          customDragState.ghostElement.textContent = '\uD83C\uDFA4 ' + name + ' (' + artist.tracks.length + ' tracks)'
         } else if (customDragState.track) {
           const title = customDragState.track.metadata?.title || customDragState.track.name
           customDragState.ghostElement.textContent = '\u266A ' + title
@@ -110,23 +115,32 @@ export function initCustomDragSystem() {
       const playlistsSidebar = document.querySelector('.sidebar-playlists')
       const isInSidebar = playlistsSidebar && (playlistsSidebar === dropTarget || playlistsSidebar.contains(dropTarget))
 
+      const albumKey = customDragState.albumKey
+      const artistKey = customDragState.artistKey
+      const track = customDragState.track
+
       if (playlistItem) {
-        // Drop sur une playlist existante → ajouter les tracks
+        // Drop sur une playlist existante → ajouter les tracks (un seul lot)
         const playlistId = playlistItem.dataset.playlistId
         if (playlistId) {
-          if (customDragState.albumKey && library.albums[customDragState.albumKey]) {
-            const album = library.albums[customDragState.albumKey]
-            for (const track of album.tracks) {
-              await app.addTrackToPlaylist(playlistId, track)
-            }
-            showToast(`Album "${album.album}" added to playlist`)
-          } else if (customDragState.track) {
-            await app.addTrackToPlaylist(playlistId, customDragState.track)
+          if (albumKey && library.albums[albumKey]) {
+            await app.addTracksToPlaylist(playlistId, app.getAlbumTracksForPlaylist(albumKey))
+          } else if (artistKey && library.artists[artistKey]) {
+            await app.addTracksToPlaylist(playlistId, app.getArtistTracksForPlaylist(artistKey))
+          } else if (track) {
+            await app.addTracksToPlaylist(playlistId, [track])
           }
         }
-      } else if (isInSidebar && customDragState.albumKey && library.albums[customDragState.albumKey]) {
-        // Drop sur la sidebar playlists (zone vide) → créer une nouvelle playlist avec l'album
-        await app.createPlaylistFromAlbum(customDragState.albumKey)
+      } else if (isInSidebar) {
+        // Drop sur la zone vide de la sidebar playlists → créer une nouvelle playlist
+        if (albumKey && library.albums[albumKey]) {
+          await app.createPlaylistFromAlbum(albumKey)
+        } else if (artistKey && library.artists[artistKey]) {
+          await app.createPlaylistFromArtist(artistKey)
+        } else if (track) {
+          const name = track.metadata?.title || track.name || 'New playlist'
+          await app.createPlaylistFromTracks(name, [track])
+        }
       }
     }
 
@@ -135,6 +149,7 @@ export function initCustomDragSystem() {
     customDragState.isDragging = false
     customDragState.track = null
     customDragState.albumKey = null
+    customDragState.artistKey = null
     customDragState.trackElement = null
     customDragState.currentHighlightedPlaylist = null
   })
@@ -154,6 +169,7 @@ export function initCustomDragSystem() {
       customDragState.isDragging = false
       customDragState.track = null
       customDragState.albumKey = null
+      customDragState.artistKey = null
       customDragState.trackElement = null
       customDragState.currentHighlightedPlaylist = null
     }
@@ -180,6 +196,7 @@ export function prepareCustomDrag(e, track, trackElement) {
   customDragState.isDragging = false
   customDragState.track = track
   customDragState.albumKey = null
+  customDragState.artistKey = null
   customDragState.trackElement = trackElement
   customDragState.startX = e.clientX
   customDragState.startY = e.clientY
@@ -195,6 +212,23 @@ export function prepareAlbumDrag(e, albumKey, cardElement) {
   customDragState.isDragging = false
   customDragState.track = null
   customDragState.albumKey = albumKey
+  customDragState.artistKey = null
+  customDragState.trackElement = cardElement
+  customDragState.startX = e.clientX
+  customDragState.startY = e.clientY
+
+  return true
+}
+
+// Prépare un drag custom pour un artiste complet
+export function prepareArtistDrag(e, artistKey, cardElement) {
+  if (e.target.closest('button')) return false
+
+  customDragState.isPotentialDrag = true
+  customDragState.isDragging = false
+  customDragState.track = null
+  customDragState.albumKey = null
+  customDragState.artistKey = artistKey
   customDragState.trackElement = cardElement
   customDragState.startX = e.clientX
   customDragState.startY = e.clientY

@@ -38,6 +38,7 @@ export const app = {
   closeAllPanels: null,
   showContextMenu: null,
   showAlbumContextMenu: null,
+  showArtistContextMenu: null,
   closeContextMenu: null,
   closeTrackInfoPanel: null,
   closeSettings: null,
@@ -74,9 +75,18 @@ export const app = {
 
   // === Playlists ===
   addTrackToPlaylist: null,
+  addTracksToPlaylist: null,
   createPlaylistFromAlbum: null,
+  createPlaylistFromArtist: null,
+  createPlaylistFromTracks: null,
+  getAlbumTracksForPlaylist: null,
+  getAlbumPlaylistName: null,
+  getArtistTracksForPlaylist: null,
   showAddToPlaylistMenu: null,
   showAddToPlaylistMenuMulti: null,
+  showAddToPlaylistFlyout: null,
+  closeAddToPlaylistFlyout: null,
+  showPlaylistSubmenu: null,
   loadPlaylists: null,
   updatePlaylistsSidebar: null,
   loadFavorites: null,
@@ -95,6 +105,7 @@ export const app = {
   // === Drag ===
   prepareCustomDrag: null,
   prepareAlbumDrag: null,
+  prepareArtistDrag: null,
 
   // === EQ ===
   closeEqPanel: null,
