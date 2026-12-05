@@ -843,7 +843,7 @@ function playPlaylist(playlist) {
 
 // === CREATION / RENOMMAGE PLAYLIST ===
 
-export function showPlaylistModal(mode = 'create', playlist = null) {
+export function showPlaylistModal(mode = 'create', playlist = null, defaultName = null) {
   playlistModalMode = mode
   playlistToRename = playlist
 
@@ -854,7 +854,7 @@ export function showPlaylistModal(mode = 'create', playlist = null) {
 
   if (mode === 'create') {
     title.textContent = 'New playlist'
-    input.value = ''
+    input.value = defaultName || ''
     input.placeholder = 'Playlist name'
     confirmBtn.textContent = 'Create'
   } else {
@@ -899,28 +899,20 @@ async function confirmPlaylistModal() {
       playlists.push(newPlaylist)
       updatePlaylistsSidebar()
 
-      // Ajouter les tracks pendantes
-      if (pendingTracks && pendingTracks.length > 0) {
-        for (const track of pendingTracks) {
-          const result = await invoke('add_track_to_playlist', {
-            playlistId: newPlaylist.id,
-            trackPath: track.path
-          })
-          console.log('[PLAYLIST] Added track to playlist:', { trackPath: track.path, result })
-        }
-        await loadPlaylists()
-        app.showQueueNotification(`${pendingTracks.length} tracks added to "${name}"`)
-      }
-      else if (pendingTrack) {
-        console.log('[PLAYLIST] Adding single track:', { playlistId: newPlaylist.id, trackPath: pendingTrack.path })
-        const result = await invoke('add_track_to_playlist', {
-          playlistId: newPlaylist.id,
-          trackPath: pendingTrack.path
-        })
-        console.log('[PLAYLIST] add_track_to_playlist result:', result)
-        await loadPlaylists()
-        app.showQueueNotification(`"${pendingTrack.metadata?.title || pendingTrack.name}" added to "${name}"`)
+      // Ajouter les tracks pendantes (un seul reload, une seule notification)
+      const pending = (pendingTracks && pendingTracks.length > 0)
+        ? pendingTracks
+        : (pendingTrack ? [pendingTrack] : [])
+
+      if (pending.length > 0) {
+        const added = await addTracksToPlaylist(newPlaylist.id, pending, { silent: true })
+        app.showQueueNotification(
+          added === 1
+            ? `"${pending[0].metadata?.title || pending[0].name}" added to "${name}"`
+            : `Playlist "${name}" created (${added} tracks)`
+        )
       } else {
+        await loadPlaylists()
         app.showQueueNotification(`Playlist "${name}" created`)
       }
     } catch (e) {
@@ -942,23 +934,60 @@ async function confirmPlaylistModal() {
 // === AJOUTER / SUPPRIMER DES TRACKS ===
 
 export async function addTrackToPlaylist(playlistId, track) {
-  let result
-  try {
-    result = await invoke('add_track_to_playlist', {
-      playlistId,
-      trackPath: track.path
-    })
-  } catch (e) {
-    console.error('[PLAYLISTS] Error adding track to playlist:', e)
-    showToast('Error adding track to playlist')
-    return
+  return addTracksToPlaylist(playlistId, [track])
+}
+
+/**
+ * Ajoute n tracks à une playlist : UN seul loadPlaylists() et UNE seule notification
+ * à la fin, quel que soit le nombre de tracks (un album = 12 appels, pas 12 refreshs).
+ * Les doublons sont ignorés côté Rust (add_track_to_playlist renvoie false).
+ * Retourne le nombre de tracks réellement ajoutées.
+ */
+export async function addTracksToPlaylist(playlistId, tracks, { silent = false } = {}) {
+  if (!tracks || tracks.length === 0) return 0
+
+  let added = 0
+  let failed = false
+
+  for (const track of tracks) {
+    if (!track?.path) continue
+    try {
+      if (await invoke('add_track_to_playlist', { playlistId, trackPath: track.path })) added++
+    } catch (e) {
+      console.error('[PLAYLISTS] Error adding track to playlist:', e)
+      failed = true
+      break
+    }
   }
 
-  if (result) {
-    await loadPlaylists()
-    const playlist = playlists.find(p => p.id === playlistId)
-    app.showQueueNotification(`Added to "${playlist?.name}"`)
+  if (failed) {
+    showToast('Error adding to playlist')
+    if (added > 0) await loadPlaylists()
+    return added
   }
+
+  await loadPlaylists()
+
+  const playlist = playlists.find(p => p.id === playlistId)
+  // Rafraîchit la vue si la playlist modifiée est celle affichée
+  if (selectedPlaylistId === playlistId && playlist && ui.currentView === 'playlist') {
+    displayPlaylistView(playlist)
+  }
+
+  if (!silent) {
+    const name = playlist?.name || 'playlist'
+    if (added === 0) {
+      app.showQueueNotification(
+        tracks.length === 1 ? `Already in "${name}"` : `Already in "${name}" (${tracks.length} tracks)`
+      )
+    } else if (added === 1 && tracks.length === 1) {
+      app.showQueueNotification(`Added to "${name}"`)
+    } else {
+      app.showQueueNotification(`${added} tracks added to "${name}"`)
+    }
+  }
+
+  return added
 }
 
 export async function removeTrackFromPlaylist(playlistId, trackPath) {
@@ -1147,88 +1176,133 @@ function hideContextMenuElement() {
   if (submenu) submenu.classList.add('hidden')
 }
 
-// === MINI-MENU AJOUTER A PLAYLIST (pour le bouton + sur les tracks) ===
+// === SÉLECTEUR DE PLAYLIST (implémentation unique, partagée) ===
+//
+// Un seul rendu de la liste « choisir une playlist » pour TOUS les points d'entrée :
+// bouton + au survol d'une track, menu contextuel track / album / artiste,
+// multi-sélection. Les appelants ne choisissent que le conteneur et l'ancrage.
 
-export function showAddToPlaylistMenu(e, track) {
-  if (e) {
-    e.stopPropagation()
-    e.preventDefault()
+const PLAYLIST_ITEM_ICON = `
+  <svg viewBox="0 0 24 24" fill="currentColor" style="width: 14px; height: 14px;">
+    <path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/>
+  </svg>`
+
+const NEW_PLAYLIST_ICON = `
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px;">
+    <circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>
+  </svg>`
+
+/**
+ * Remplit `container` avec la liste des playlists + « New playlist... ».
+ * tracks   : tracks à ajouter au clic (1..n)
+ * onDone   : callback appelé après le clic (ferme le menu appelant)
+ * newLabel : nom proposé par défaut si l'utilisateur crée une playlist
+ */
+function renderPlaylistChooser(container, tracks, onDone, newLabel = null) {
+  container.innerHTML = ''
+
+  if (playlists.length === 0) {
+    const empty = document.createElement('div')
+    empty.style.cssText = 'padding: 10px 14px; color: #555; font-size: 12px;'
+    empty.textContent = 'No playlists'
+    container.appendChild(empty)
+  } else {
+    for (const playlist of playlists) {
+      const item = document.createElement('button')
+      item.className = 'context-menu-item'
+      item.dataset.playlistId = playlist.id
+      item.innerHTML = `${PLAYLIST_ITEM_ICON}<span>${escapeHtml(playlist.name)}</span>`
+      item.addEventListener('click', async (ev) => {
+        ev.stopPropagation()
+        onDone?.()
+        await addTracksToPlaylist(playlist.id, tracks)
+      })
+      container.appendChild(item)
+    }
   }
 
-  // Supprime tout menu existant
-  document.querySelectorAll('.add-to-playlist-menu').forEach(m => m.remove())
+  const sep = document.createElement('div')
+  sep.className = 'context-menu-separator'
+  container.appendChild(sep)
+
+  const createBtn = document.createElement('button')
+  createBtn.className = 'context-menu-item'
+  createBtn.dataset.action = 'new-playlist'
+  createBtn.innerHTML = `${NEW_PLAYLIST_ICON}<span>New playlist...</span>`
+  createBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation()
+    onDone?.()
+    // Les tracks sont ajoutées après la création (cf. confirmPlaylistModal)
+    trackToAddToPlaylist = null
+    tracksToAddToPlaylist = tracks.length > 0 ? [...tracks] : null
+    showPlaylistModal('create', null, newLabel)
+  })
+  container.appendChild(createBtn)
+}
+
+/**
+ * Place un menu flottant près d'une ancre, en le gardant dans la fenêtre.
+ * Mesure la taille réelle APRÈS insertion (pas d'estimation en dur).
+ * anchor : Element | DOMRect | {x,y} | null (null = centré).
+ */
+function positionFloatingMenu(menu, anchor) {
+  let rect = null
+  if (anchor instanceof Element) {
+    rect = anchor.getBoundingClientRect()
+  } else if (anchor && typeof anchor.getBoundingClientRect === 'function') {
+    rect = anchor.getBoundingClientRect()
+  } else if (anchor && typeof anchor.left === 'number') {
+    rect = anchor
+  } else if (anchor && typeof anchor.x === 'number') {
+    rect = { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y }
+  }
+
+  const margin = 8
+  const w = menu.offsetWidth
+  const h = menu.offsetHeight
+
+  let left, top
+  if (rect) {
+    left = rect.right + 4
+    top = rect.top
+    if (left + w > window.innerWidth - margin) left = rect.left - w - 4
+  } else {
+    left = (window.innerWidth - w) / 2
+    top = (window.innerHeight - h) / 2
+  }
+
+  if (left + w > window.innerWidth - margin) left = window.innerWidth - w - margin
+  if (left < margin) left = margin
+  if (top + h > window.innerHeight - margin) top = window.innerHeight - h - margin
+  if (top < margin) top = margin
+
+  menu.style.left = `${Math.round(left)}px`
+  menu.style.top = `${Math.round(top)}px`
+}
+
+/**
+ * Menu flottant « Add to playlist », rendu dans <body>.
+ * Utilisé par le bouton + des tracks et par les menus contextuels album / artiste.
+ */
+export function showAddToPlaylistFlyout(tracks, anchor = null, options = {}) {
+  const { newLabel = null, onPicked = null } = options
+  closeAddToPlaylistFlyout()
+  if (!tracks || tracks.length === 0) {
+    showToast('No track to add')
+    return
+  }
 
   const menu = document.createElement('div')
   menu.className = 'context-menu add-to-playlist-menu'
-
-  let menuContent = ''
-
-  if (playlists.length === 0) {
-    menuContent = '<div style="padding: 10px 14px; color: #555; font-size: 12px;">No playlists</div>'
-  } else {
-    playlists.forEach(playlist => {
-      menuContent += `
-        <button class="context-menu-item" data-playlist-id="${playlist.id}">
-          <svg viewBox="0 0 24 24" fill="currentColor" style="width: 14px; height: 14px;">
-            <path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/>
-          </svg>
-          <span>${escapeHtml(playlist.name)}</span>
-        </button>
-      `
-    })
-  }
-
-  menuContent += `
-    <div class="context-menu-separator"></div>
-    <button class="context-menu-item" data-action="new-playlist">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px;">
-        <circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>
-      </svg>
-      <span>Nouvelle playlist...</span>
-    </button>
-  `
-
-  menu.innerHTML = menuContent
-
-  // Position
-  let posX, posY
-  if (e && e.target) {
-    const rect = e.target.getBoundingClientRect()
-    posX = rect.right + 5
-    posY = rect.top
-
-    // Ajuste si depasse l'ecran
-    if (posX + 180 > window.innerWidth) {
-      posX = rect.left - 185
-    }
-    if (posY + 200 > window.innerHeight) {
-      posY = window.innerHeight - 210
-    }
-  } else {
-    // Position au centre si pas d'evenement
-    posX = (window.innerWidth - 200) / 2
-    posY = (window.innerHeight - 200) / 2
-  }
-
-  menu.style.left = `${posX}px`
-  menu.style.top = `${posY}px`
+  menu.style.visibility = 'hidden'
   document.body.appendChild(menu)
 
-  // Events
-  menu.querySelectorAll('[data-playlist-id]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      addTrackToPlaylist(btn.dataset.playlistId, track)
-      menu.remove()
-    })
-  })
+  renderPlaylistChooser(menu, tracks, () => { menu.remove(); onPicked?.() }, newLabel)
 
-  menu.querySelector('[data-action="new-playlist"]').addEventListener('click', () => {
-    trackToAddToPlaylist = track
-    menu.remove()
-    showPlaylistModal('create')
-  })
+  positionFloatingMenu(menu, anchor)
+  menu.style.visibility = ''
 
-  // Ferme au clic ailleurs (capture phase pour intercepter avant autres handlers)
+  // Ferme au clic ailleurs (capture pour passer avant les autres handlers)
   const closeHandler = (ev) => {
     if (!ev.target.closest('.add-to-playlist-menu') &&
         !ev.target.closest('.tracks-list-add-playlist') &&
@@ -1237,92 +1311,34 @@ export function showAddToPlaylistMenu(e, track) {
       document.removeEventListener('click', closeHandler, true)
     }
   }
-  // Ajout immediat avec capture
   requestAnimationFrame(() => {
     document.addEventListener('click', closeHandler, true)
   })
 }
 
-// Menu pour ajouter plusieurs tracks a une playlist
-export function showAddToPlaylistMenuMulti(tracksToAdd) {
-  // Supprime tout menu existant
+export function closeAddToPlaylistFlyout() {
   document.querySelectorAll('.add-to-playlist-menu').forEach(m => m.remove())
+}
 
-  const menu = document.createElement('div')
-  menu.className = 'context-menu add-to-playlist-menu'
-
-  let menuContent = ''
-
-  if (playlists.length === 0) {
-    menuContent = '<div style="padding: 10px 14px; color: #555; font-size: 12px;">No playlists</div>'
-  } else {
-    playlists.forEach(playlist => {
-      menuContent += `
-        <button class="context-menu-item" data-playlist-id="${playlist.id}">
-          <svg viewBox="0 0 24 24" fill="currentColor" style="width: 14px; height: 14px;">
-            <path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/>
-          </svg>
-          <span>${escapeHtml(playlist.name)}</span>
-        </button>
-      `
-    })
+// Bouton + au survol d'une track : menu ancré sur le bouton
+export function showAddToPlaylistMenu(e, track) {
+  if (e) {
+    e.stopPropagation()
+    e.preventDefault()
   }
+  showAddToPlaylistFlyout([track], e?.target || null)
+}
 
-  menuContent += `
-    <div class="context-menu-separator"></div>
-    <button class="context-menu-item" data-action="new-playlist">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px;">
-        <circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>
-      </svg>
-      <span>Nouvelle playlist...</span>
-    </button>
-  `
-
-  menu.innerHTML = menuContent
-
-  // Position au centre de l'ecran pour multi-selection
-  const menuWidth = 200
-  const menuHeight = Math.min(300, playlists.length * 40 + 80)
-  menu.style.left = `${(window.innerWidth - menuWidth) / 2}px`
-  menu.style.top = `${(window.innerHeight - menuHeight) / 2}px`
-  document.body.appendChild(menu)
-
-  // Events
-  menu.querySelectorAll('[data-playlist-id]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const playlistId = btn.dataset.playlistId
-      for (const track of tracksToAdd) {
-        await addTrackToPlaylist(playlistId, track)
-      }
-      const playlist = playlists.find(p => p.id === playlistId)
-      app.showQueueNotification(`${tracksToAdd.length} tracks added to "${playlist?.name}"`)
-      menu.remove()
-    })
-  })
-
-  const newPlaylistBtn = menu.querySelector('[data-action="new-playlist"]')
-  if (newPlaylistBtn) {
-    newPlaylistBtn.addEventListener('click', () => {
-      // Stocke les tracks pour les ajouter apres creation
-      tracksToAddToPlaylist = tracksToAdd
-      menu.remove()
-      showPlaylistModal('create')
-    })
-  }
-
-  // Ferme au clic ailleurs
-  const closeHandler = (ev) => {
-    if (!ev.target.closest('.add-to-playlist-menu')) {
-      menu.remove()
-      document.removeEventListener('click', closeHandler, true)
-    }
-  }
-  requestAnimationFrame(() => {
-    document.addEventListener('click', closeHandler, true)
-  })
+// Multi-sélection : menu centré
+export function showAddToPlaylistMenuMulti(tracksToAdd) {
+  showAddToPlaylistFlyout(tracksToAdd, null)
 }
 
 // === SOUS-MENU PLAYLISTS (dans le menu contextuel principal) ===
+//
+// #playlist-submenu est un enfant direct de <body> (voir index.html) : il DOIT le rester.
+// .context-menu a backdrop-filter + transform (→ containing block pour position:fixed)
+// et overflow:hidden ; imbriqué, le sous-menu est décalé puis découpé, donc invisible.
 
 export function showPlaylistSubmenu() {
   const submenu = document.getElementById('playlist-submenu')
@@ -1331,58 +1347,22 @@ export function showPlaylistSubmenu() {
   const parentBtn = document.querySelector('[data-action="add-to-playlist"]')
 
   if (!submenu || !list || !menu || !parentBtn) return
+  if (submenu.parentElement !== document.body) document.body.appendChild(submenu)
 
-  list.innerHTML = ''
+  const tracks = contextMenu.tracks.length > 0 ? [...contextMenu.tracks] : []
+  renderPlaylistChooser(list, tracks, () => hideContextMenuElement())
 
-  if (playlists.length === 0) {
-    list.innerHTML = '<div style="padding: 8px 14px; color: #555; font-size: 12px;">No playlists</div>'
-  } else {
-    playlists.forEach(playlist => {
-      const item = document.createElement('button')
-      item.className = 'context-menu-item'
-      item.innerHTML = `
-        <svg viewBox="0 0 24 24" fill="currentColor" style="width: 14px; height: 14px;">
-          <path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/>
-        </svg>
-        <span>${escapeHtml(playlist.name)}</span>
-      `
-      item.addEventListener('click', async (e) => {
-        e.stopPropagation()
-        if (contextMenu.tracks.length > 0) {
-          for (const track of contextMenu.tracks) {
-            await addTrackToPlaylist(playlist.id, track)
-          }
-          if (contextMenu.tracks.length > 1) {
-            app.showQueueNotification(`${contextMenu.tracks.length} tracks added to "${playlist.name}"`)
-          }
-        }
-        hideContextMenuElement()
-      })
-      list.appendChild(item)
-    })
-  }
-
-  // Position le sous-menu avec position fixed (coordonnees ecran)
-  const btnRect = parentBtn.getBoundingClientRect()
+  // Ancre : à droite du menu contextuel, aligné sur le bouton survolé
   const menuRect = menu.getBoundingClientRect()
+  const btnRect = parentBtn.getBoundingClientRect()
 
-  // Position a droite du menu principal
-  let left = menuRect.right - 4
-  let top = btnRect.top
-
-  // Verifie si le sous-menu depasse a droite de l'ecran
-  if (left + 180 > window.innerWidth) {
-    left = menuRect.left - 180 + 4  // Affiche a gauche du menu
-  }
-
-  // Verifie si le sous-menu depasse en bas de l'ecran
-  if (top + 200 > window.innerHeight) {
-    top = window.innerHeight - 210
-  }
-
-  submenu.style.left = `${left}px`
-  submenu.style.top = `${top}px`
   submenu.classList.remove('hidden')
+  positionFloatingMenu(submenu, {
+    left: menuRect.left,
+    right: menuRect.right - 4,
+    top: btnRect.top,
+    bottom: btnRect.bottom
+  })
 }
 
 export function hidePlaylistSubmenu() {
@@ -1498,19 +1478,6 @@ function initPlaylistListeners() {
     })
   }
 
-  // Creer nouvelle playlist depuis sous-menu
-  const createNewPlaylistBtn = document.querySelector('[data-action="create-new-playlist"]')
-  if (createNewPlaylistBtn) {
-    createNewPlaylistBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      // Utilise le premier track si multi-selection, sinon le track unique
-      trackToAddToPlaylist = contextMenu.tracks.length > 0 ? contextMenu.tracks[0] : null
-      tracksToAddToPlaylist = contextMenu.tracks.length > 1 ? [...contextMenu.tracks] : null
-      hideContextMenuElement()
-      showPlaylistModal('create')
-    })
-  }
-
   // Initialise les listeners de la sidebar des playlists
   initPlaylistSidebarListeners()
 
@@ -1536,42 +1503,82 @@ function initConfirmModalListeners() {
   })
 }
 
-// === CRÉATION PLAYLIST DEPUIS UN ALBUM (drag zone vide) ===
+// === CRÉATION DE PLAYLIST À PARTIR D'UN ITEM (album, artiste, sélection) ===
 
 /**
- * Crée une nouvelle playlist avec le nom de l'album et toutes ses tracks triées par disc/track.
- * Appelée par drag.js quand un album est droppé dans la zone vide de la sidebar playlists.
+ * Tri « ordre d'écoute » : album, puis disc, puis numéro de piste.
+ * Utilisé dès qu'on aplatit un album ou un artiste en liste de tracks.
+ */
+export function sortTracksForPlaylist(tracks) {
+  return [...tracks].sort((a, b) => {
+    const albumA = (a.metadata?.album || '').toLowerCase()
+    const albumB = (b.metadata?.album || '').toLowerCase()
+    if (albumA !== albumB) return albumA.localeCompare(albumB)
+    const discA = a.metadata?.disc || 1
+    const discB = b.metadata?.disc || 1
+    if (discA !== discB) return discA - discB
+    return (a.metadata?.track || 0) - (b.metadata?.track || 0)
+  })
+}
+
+/**
+ * Crée une playlist nommée `name` et y ajoute `tracks` (déjà triées).
+ * Point de passage unique pour « créer une playlist depuis un item ».
+ */
+export async function createPlaylistFromTracks(name, tracks) {
+  if (!name || !tracks || tracks.length === 0) return null
+
+  let newPlaylist
+  try {
+    newPlaylist = await invoke('create_playlist', { name })
+  } catch (e) {
+    console.error('[PLAYLIST] Error creating playlist:', e)
+    showToast('Error creating playlist')
+    return null
+  }
+
+  const added = await addTracksToPlaylist(newPlaylist.id, tracks, { silent: true })
+  showToast(`Playlist "${name}" created (${added} tracks)`)
+  return newPlaylist
+}
+
+/**
+ * Crée une playlist avec le nom de l'album et toutes ses tracks.
+ * Appelée par drag.js (album droppé dans la zone vide de la sidebar) et par le menu album.
  */
 export async function createPlaylistFromAlbum(albumKey) {
   const album = library.albums[albumKey]
   if (!album || !album.tracks?.length) return
+  return createPlaylistFromTracks(getAlbumPlaylistName(album), sortTracksForPlaylist(album.tracks))
+}
 
-  try {
-    // Crée la playlist
-    const newPlaylist = await invoke('create_playlist', { name: album.album })
-    playlists.push(newPlaylist)
+/** Nom par défaut d'une playlist créée depuis un album : « Artiste - Album ». */
+export function getAlbumPlaylistName(album) {
+  if (!album) return 'New playlist'
+  return album.artist ? `${album.artist} - ${album.album}` : album.album
+}
 
-    // Ajoute les tracks triées par disc puis track number
-    const sortedTracks = [...album.tracks].sort((a, b) => {
-      const discA = a.metadata?.disc || 1
-      const discB = b.metadata?.disc || 1
-      if (discA !== discB) return discA - discB
-      return (a.metadata?.track || 0) - (b.metadata?.track || 0)
-    })
+/**
+ * Crée une playlist avec le nom de l'artiste et toutes ses tracks.
+ */
+export async function createPlaylistFromArtist(artistKey) {
+  const artist = library.artists[artistKey]
+  if (!artist || !artist.tracks?.length) return
+  return createPlaylistFromTracks(artist.name || artistKey, sortTracksForPlaylist(artist.tracks))
+}
 
-    for (const track of sortedTracks) {
-      await invoke('add_track_to_playlist', {
-        playlistId: newPlaylist.id,
-        trackPath: track.path
-      })
-    }
+/** Tracks d'un album, prêtes à être ajoutées à une playlist. */
+export function getAlbumTracksForPlaylist(albumKey) {
+  const album = library.albums[albumKey]
+  if (!album || !album.tracks?.length) return []
+  return sortTracksForPlaylist(album.tracks)
+}
 
-    await loadPlaylists()
-    showToast(`Playlist "${album.album}" created (${sortedTracks.length} tracks)`)
-  } catch (e) {
-    console.error('[PLAYLIST] Error creating playlist from album:', e)
-    showToast('Error creating playlist')
-  }
+/** Tracks d'un artiste, prêtes à être ajoutées à une playlist. */
+export function getArtistTracksForPlaylist(artistKey) {
+  const artist = library.artists[artistKey]
+  if (!artist || !artist.tracks?.length) return []
+  return sortTracksForPlaylist(artist.tracks)
 }
 
 // === REGISTER WITH APP MEDIATOR ===
@@ -1587,3 +1594,12 @@ app.showAddToPlaylistMenu = showAddToPlaylistMenu
 app.showAddToPlaylistMenuMulti = showAddToPlaylistMenuMulti
 app.displayPlaylistView = displayPlaylistView
 app.showPlaylistModal = showPlaylistModal
+app.addTracksToPlaylist = addTracksToPlaylist
+app.createPlaylistFromArtist = createPlaylistFromArtist
+app.createPlaylistFromTracks = createPlaylistFromTracks
+app.showAddToPlaylistFlyout = showAddToPlaylistFlyout
+app.closeAddToPlaylistFlyout = closeAddToPlaylistFlyout
+app.showPlaylistSubmenu = showPlaylistSubmenu
+app.getAlbumTracksForPlaylist = getAlbumTracksForPlaylist
+app.getAlbumPlaylistName = getAlbumPlaylistName
+app.getArtistTracksForPlaylist = getArtistTracksForPlaylist

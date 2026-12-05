@@ -370,6 +370,7 @@ export function showAlbumContextMenu(e, albumKey) {
 
   // Remove any existing album context menu
   document.querySelectorAll('.album-context-menu').forEach(m => m.remove())
+  app.closeAddToPlaylistFlyout?.()
   hideContextMenu()
 
   const menu = document.createElement('div')
@@ -386,6 +387,13 @@ export function showAlbumContextMenu(e, albumKey) {
       <span>Add to queue</span>
     </button>
     <div class="context-menu-separator"></div>
+    <button class="context-menu-item context-menu-has-submenu" data-action="add-album-to-playlist">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>
+      </svg>
+      <span>Add to playlist</span>
+      <svg class="submenu-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+    </button>
     <button class="context-menu-item" data-action="create-playlist-from-album">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 5v14"/><path d="M5 12h14"/>
@@ -413,33 +421,32 @@ export function showAlbumContextMenu(e, albumKey) {
     menu.remove()
   })
 
+  // Add to playlist : flyout ancré sur l'item (même sélecteur que pour les tracks)
+  const addAlbumPlaylistBtn = menu.querySelector('[data-action="add-album-to-playlist"]')
+  const openAlbumPlaylistFlyout = () => {
+    app.showAddToPlaylistFlyout(
+      app.getAlbumTracksForPlaylist(albumKey),
+      addAlbumPlaylistBtn,
+      { newLabel: app.getAlbumPlaylistName(album), onPicked: () => menu.remove() }
+    )
+  }
+  addAlbumPlaylistBtn.addEventListener('mouseenter', openAlbumPlaylistFlyout)
+  addAlbumPlaylistBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation()
+    openAlbumPlaylistFlyout()
+  })
+
   menu.querySelector('[data-action="create-playlist-from-album"]').addEventListener('click', async () => {
-    const playlistName = `${album.artist} - ${album.album}`
-
-    try {
-      const newPlaylist = await invoke('create_playlist', { name: playlistName })
-      // Playlist storage is handled by the playlists module
-      app.updatePlaylistsSidebar()
-
-      // Add all album tracks to the new playlist
-      for (const track of album.tracks) {
-        await app.addTrackToPlaylist(newPlaylist.id, track)
-      }
-
-      showToast(`Playlist "${playlistName}" created with ${album.tracks.length} tracks`)
-    } catch (e) {
-      console.error('Erreur création playlist:', e)
-      showToast('Error creating playlist')
-    }
-
     menu.remove()
+    await app.createPlaylistFromAlbum(albumKey)
   })
 
 
   // Close on click outside
   const closeHandler = (ev) => {
-    if (!ev.target.closest('.album-context-menu')) {
+    if (!ev.target.closest('.album-context-menu') && !ev.target.closest('.add-to-playlist-menu')) {
       menu.remove()
+      app.closeAddToPlaylistFlyout?.()
       document.removeEventListener('click', closeHandler)
     }
   }
@@ -455,6 +462,7 @@ export function showArtistContextMenu(e, artistKey) {
 
   // Remove any existing context menus
   document.querySelectorAll('.album-context-menu').forEach(m => m.remove())
+  app.closeAddToPlaylistFlyout?.()
   hideContextMenu()
 
   const menu = document.createElement('div')
@@ -470,12 +478,46 @@ export function showArtistContextMenu(e, artistKey) {
       </svg>
       <span>Add to queue</span>
     </button>
+    <div class="context-menu-separator"></div>
+    <button class="context-menu-item context-menu-has-submenu" data-action="add-artist-to-playlist">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>
+      </svg>
+      <span>Add to playlist</span>
+      <svg class="submenu-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+    </button>
+    <button class="context-menu-item" data-action="create-playlist-from-artist">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 5v14"/><path d="M5 12h14"/>
+      </svg>
+      <span>Create playlist from this artist</span>
+    </button>
   `
 
   // Position
   menu.style.left = `${e.clientX}px`
   menu.style.top = `${e.clientY}px`
   document.body.appendChild(menu)
+
+  // Add to playlist : flyout ancré sur l'item
+  const addArtistPlaylistBtn = menu.querySelector('[data-action="add-artist-to-playlist"]')
+  const openArtistPlaylistFlyout = () => {
+    app.showAddToPlaylistFlyout(
+      app.getArtistTracksForPlaylist(artistKey),
+      addArtistPlaylistBtn,
+      { newLabel: artist.name || artistKey, onPicked: () => menu.remove() }
+    )
+  }
+  addArtistPlaylistBtn.addEventListener('mouseenter', openArtistPlaylistFlyout)
+  addArtistPlaylistBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation()
+    openArtistPlaylistFlyout()
+  })
+
+  menu.querySelector('[data-action="create-playlist-from-artist"]').addEventListener('click', async () => {
+    menu.remove()
+    await app.createPlaylistFromArtist(artistKey)
+  })
 
   // Play all
   menu.querySelector('[data-action="play-artist"]').addEventListener('click', () => {
@@ -505,8 +547,9 @@ export function showArtistContextMenu(e, artistKey) {
 
   // Close on click outside
   const closeHandler = (ev) => {
-    if (!ev.target.closest('.album-context-menu')) {
+    if (!ev.target.closest('.album-context-menu') && !ev.target.closest('.add-to-playlist-menu')) {
       menu.remove()
+      app.closeAddToPlaylistFlyout?.()
       document.removeEventListener('click', closeHandler)
     }
   }
@@ -559,6 +602,10 @@ export function showContextMenu(e, track, trackIndex, selectedTrackPaths = null)
   menu.style.top = `${posY}px`
   menu.classList.remove('hidden')
 
+  // Un nouveau clic droit repart toujours sans sous-menu ouvert
+  document.getElementById('playlist-submenu')?.classList.add('hidden')
+  app.closeAddToPlaylistFlyout?.()
+
   // Activate document-level close listeners only while menu is visible
   activateContextMenuCloseListeners()
 
@@ -604,6 +651,12 @@ export function closeContextMenu() {
   if (menu) {
     menu.classList.add('hidden')
   }
+  // #playlist-submenu est un frère de #context-menu (pas un enfant) : il faut le
+  // fermer explicitement, sinon il reste à l'écran quand le menu disparaît.
+  const submenu = document.getElementById('playlist-submenu')
+  if (submenu) submenu.classList.add('hidden')
+  app.closeAddToPlaylistFlyout?.()
+
   contextMenu.tracks = []
   contextMenu.trackIndex = -1
 }
@@ -652,11 +705,8 @@ function handleContextMenuAction(action) {
       break
 
     case 'add-to-playlist':
-      if (isMulti) {
-        app.showAddToPlaylistMenuMulti(contextMenu.tracks)
-      } else {
-        app.showAddToPlaylistMenu(null, contextMenu.tracks[0])
-      }
+      // Clic = même sous-menu ancré que le survol (un seul sélecteur de playlist)
+      app.showPlaylistSubmenu()
       return // Don't close menu — the sub-menu handles it
 
     case 'go-to-album':

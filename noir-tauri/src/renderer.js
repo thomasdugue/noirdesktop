@@ -44,7 +44,7 @@ import {
 } from './lyrics.js'
 
 // Modules extraits
-import { initCustomDragSystem, prepareCustomDrag, prepareAlbumDrag } from './drag.js'
+import { initCustomDragSystem, prepareCustomDrag, prepareAlbumDrag, prepareArtistDrag } from './drag.js'
 import {
   buildSearchIndex, searchTracksWithIndex, initSearchListeners,
   closeSearchPanel, updateTracksFilter
@@ -183,6 +183,7 @@ app.getEqPanelOpen = getEqPanelOpen
 // Drag
 app.prepareCustomDrag = prepareCustomDrag
 app.prepareAlbumDrag = prepareAlbumDrag
+app.prepareArtistDrag = prepareArtistDrag
 
 // Search
 app.buildSearchIndex = buildSearchIndex

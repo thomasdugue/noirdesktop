@@ -120,6 +120,8 @@ await transitionView(async () => { await displayHomeView() })  // async ; render
 17. `dylibbundler` toujours suivi du fix LC_RPATH dupliqués + re-sign.
 18. Audio = coreaudio-rs, **jamais** revenir à CPAL. Bit-perfect = pas de resampling.
 19. Bouton shuffle : l'icône `⤮` ne change jamais, le statut va dans `.shuffle-badge` ; tout passe par `cycleShuffleMode()`, jamais `shuffleBtn.textContent`.
+20. `#playlist-submenu` est un enfant direct de `<body>`, **jamais** de `.context-menu` (overflow:hidden + backdrop-filter = sous-menu décalé puis découpé) ; `closeContextMenu()` le ferme explicitement.
+21. Un seul sélecteur de playlist (`renderPlaylistChooser`) pour tous les points d'entrée ; ajout d'un album/artiste via `addTracksToPlaylist()` (un lot, un reload, une notification).
 
 ## Règles de travail
 
